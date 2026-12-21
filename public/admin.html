@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="style.css"><title>inDrive Web – Admin</title></head><body>
+<div class="wrap">
+  <div class="tabs" id="tabs"></div><div id="view"></div><div class="card" id="detail" style="display:none;margin-top:16px"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
+<script>
+guard('admin');
+const sock=connect(),T=['Dashboard','Customers','Riders','Rides','Settings'];let tab='Dashboard',rideFilter='';
+const d=x=>x?new Date(x).toLocaleString():'';
+$('#tabs').innerHTML=T.map(t=>`<button data-t="${t}">${t}</button>`).join('');
+$('#tabs').onclick=e=>{if(e.target.dataset.t){tab=e.target.dataset.t;$('#detail').style.display='none';load();}};
+const table=(cols,rows)=>'<div class="tbl"><table><tr>'+cols.map(c=>'<th>'+c[0]+'</th>').join('')+'</tr>'+(rows.map(r=>'<tr>'+cols.map(c=>'<td>'+c[1](r)+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="99" class="mute">Nothing here yet.</td></tr>')+'</table></div>';
+async function exportCsv(t){const r=await fetch('/api/admin/export/'+t,{headers:{Authorization:'Bearer '+S.token}});const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=t+'.csv';a.click();}
+async function toggleBlock(id){await api('/admin/users/'+id+'/block','POST');load();}
+async function delUser(id){if(confirm('Delete this user permanently? Their active rides will be cancelled.')){await api('/admin/users/'+id,'DELETE');load();}}
+async function cancelRide(id){const reason=prompt('Reason for cancelling (shown in records):','Cancelled by admin');if(reason!==null){await api('/rides/'+id+'/cancel','POST',{reason});load();}}
+async function view(id){const m=await api('/rides/'+id+'/messages');const x=$('#detail');x.style.display='block';x.innerHTML='<div class="row sp"><h3>Chat transcript</h3><button class="btn alt sm" onclick="this.closest(\'.card\').style.display=\'none\'">Close</button></div>'+(m.map(a=>`<div class="mute">${d(a.at)} · <b>${esc(a.name)}</b> (${a.role}): ${esc(a.text)}</div>`).join('')||'<p class="mute">No messages in this ride.</p>');x.scrollIntoView();}
+async function savePw(){await api('/admin/password','POST',{password:$('#pw').value});toast('Password changed');$('#pw').value='';}
+async function load(){
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));const v=$('#view');
+  if(tab==='Dashboard'){const s=await api('/admin/stats');v.innerHTML='<div class="stats">'+[['Customers',s.customers],['Riders',s.riders],['Total rides',s.rides],['Active now',s.active],['Completed',s.completed],['Cancelled',s.cancelled],['Revenue',money(s.revenue)]].map(a=>`<div class="card stat"><span class="mute">${a[0]}</span><b>${a[1]}</b></div>`).join('')+'</div><div class="card"><b>Export data</b><div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn sm" onclick="exportCsv(\'customers\')">Customers CSV</button><button class="btn sm" onclick="exportCsv(\'riders\')">Riders CSV</button><button class="btn sm" onclick="exportCsv(\'rides\')">Rides CSV</button></div></div>';}
+  else if(tab==='Customers'||tab==='Riders'){const rider=tab==='Riders',u=await api('/admin/users?role='+(rider?'rider':'customer'));
+    const cols=[['Name',x=>esc(x.name)],['Username',x=>esc(x.username)],['Phone',x=>esc(x.phone)]];if(rider)cols.push(['Vehicle',x=>esc(x.vehicle)+' '+esc(x.plate)]);
+    cols.push(['Rides',x=>x.rides],['Joined',x=>d(x.createdAt)],['Status',x=>x.blocked?'<span class="tag cancelled">blocked</span>':'<span class="tag completed">active</span>'],['',x=>`<button class="btn alt sm" onclick="toggleBlock('${x._id}')">${x.blocked?'Unblock':'Block'}</button> <button class="btn danger sm" onclick="delUser('${x._id}')">Delete</button>`]);
+    v.innerHTML=`<div class="row sp" style="margin-bottom:10px"><h2>${tab} (${u.length})</h2><button class="btn sm" onclick="exportCsv('${tab.toLowerCase()}')">Export CSV</button></div>`+table(cols,u);}
+  else if(tab==='Rides'){const r=await api('/admin/rides'+(rideFilter?'?status='+rideFilter:''));
+    v.innerHTML=`<div class="row sp" style="margin-bottom:10px"><h2>Rides (${r.length})</h2><div class="row"><select id="rf" style="width:auto"><option value="">All</option>${['requested','accepted','started','completed','cancelled'].map(s=>`<option ${s===rideFilter?'selected':''}>${s}</option>`).join('')}</select><button class="btn sm" onclick="exportCsv('rides')">Export CSV</button></div></div>`+
+    table([['When',x=>d(x.createdAt)],['Customer',x=>esc(x.customer?.name)],['Rider',x=>esc(x.rider?.name||'—')],['Route',x=>esc(x.pickup.address)+'<br>→ '+esc(x.dropoff.address)],['Price',x=>money(x.finalPrice||x.offerPrice)],['Status',x=>`<span class="tag ${x.status}">${x.status}</span>${x.cancelledBy?'<div class="mute">by '+x.cancelledBy+'</div>':''}`],['',x=>`<button class="btn alt sm" onclick="view('${x._id}')">Chat</button> ${['requested','accepted','started'].includes(x.status)?`<button class="btn danger sm" onclick="cancelRide('${x._id}')">Cancel ride</button>`:''}`]],r);
+    $('#rf').onchange=e=>{rideFilter=e.target.value;load();};}
+  else v.innerHTML='<div class="card" style="max-width:380px"><h2>Change admin password</h2><label>New password</label><input id="pw" type="password"><button class="btn full" onclick="savePw()">Save password</button></div>';
+}
+sock.on('ride:update',()=>{if(tab==='Dashboard'||tab==='Rides')load();});load();
+</script></body></html>

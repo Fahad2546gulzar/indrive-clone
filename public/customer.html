@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="style.css"><title>inDrive Web – Customer</title></head><body>
+<div class="app"><div class="side">
+  <div class="card" id="form">
+    <h2>Where to?</h2><p class="mute" id="hint"></p>
+    <label>Pickup (A)</label><input id="pa" readonly placeholder="Click the map or use your location">
+    <button class="btn alt sm" style="margin-top:6px" onclick="locate()">Use my location</button>
+    <label>Drop-off (B)</label><input id="da" readonly placeholder="Click the map">
+    <label>Your offer (Rs)</label><input id="price" type="number" min="1" placeholder="e.g. 450">
+    <button class="btn full" onclick="request()">Find a driver</button>
+  </div>
+  <div class="card" id="active" style="display:none"><div id="info"></div></div>
+  <div class="card" id="chat" style="display:none"></div>
+  <h3>Past rides</h3><div id="history"></div>
+</div><div id="map"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
+<script>
+guard('customer');
+const map=initMap('map'),sock=connect(),layer=L.layerGroup().addTo(map);
+let pick,drop,mode='pick',ride=null,rm=null,fitted=null;
+const chat=$('#chat');
+function draw(){layer.clearLayers();pick&&L.marker([pick.lat,pick.lng],{icon:icons.pick}).addTo(layer);drop&&L.marker([drop.lat,drop.lng],{icon:icons.drop}).addTo(layer);}
+function ui(){$('#pa').value=pick?.address||'';$('#da').value=drop?.address||'';$('#hint').textContent=mode==='pick'?'Click the map to set your pickup (A).':'Click the map to set your drop-off (B).';}
+async function setPoint(p){p.address='Locating…';if(mode==='pick'){pick=p;mode='drop'}else{drop=p;mode='pick'}draw();ui();p.address=await addr(p.lat,p.lng);ui();}
+map.on('click',e=>{if(!ride)setPoint({lat:e.latlng.lat,lng:e.latlng.lng})});
+function locate(){navigator.geolocation?.getCurrentPosition(p=>{mode='pick';map.setView([p.coords.latitude,p.coords.longitude],15);setPoint({lat:p.coords.latitude,lng:p.coords.longitude})},()=>toast('Location blocked. Click the map instead.'));}
+async function request(){await api('/rides','POST',{pickup:pick,dropoff:drop,offerPrice:+$('#price').value});load();}
+const acceptOffer=async id=>{await api('/rides/'+ride._id+'/accept','POST',{offerId:id});load();};
+const cancelRide=async()=>{if(confirm('Cancel this ride?')){await api('/rides/'+ride._id+'/cancel','POST',{reason:'Cancelled by customer'});load();}};
+async function load(){
+  const rs=await api('/rides/mine'),prev=ride;
+  ride=rs.find(r=>['requested','accepted','started'].includes(r.status))||null;
+  if(prev&&!ride){const f=rs.find(r=>r._id===prev._id);if(f)toast('Ride '+f.status);pick=drop=null;mode='pick';if(rm){map.removeLayer(rm);rm=null}layer.clearLayers();ui();closeChat(chat);}
+  $('#form').style.display=ride?'none':'block';$('#active').style.display=ride?'block':'none';
+  if(ride){
+    pick=ride.pickup;drop=ride.dropoff;draw();
+    if(fitted!==ride._id){fitted=ride._id;map.fitBounds([[pick.lat,pick.lng],[drop.lat,drop.lng]],{padding:[60,60]});}
+    let h=`<div class="row sp"><h2>Your ride</h2><span class="tag ${ride.status}">${ride.status}</span></div>
+      <div class="mute">A: ${esc(pick.address)}<br>B: ${esc(drop.address)}</div><div class="price">${money(ride.finalPrice||ride.offerPrice)}</div>`;
+    if(ride.status==='requested')h+=ride.offers.length?'<h3>Driver offers</h3>'+ride.offers.map(o=>`<div class="card row sp"><div><b>${esc(o.riderName)}</b>${o.price===ride.offerPrice?' <span class="tag accepted">accepts your price</span>':''}<div class="mute">${esc(o.vehicle)} ${esc(o.plate)}</div></div><div style="text-align:right"><div class="price">${money(o.price)}</div><button class="btn sm" onclick="acceptOffer('${o._id}')">Accept</button></div></div>`).join(''):'<p class="mute">Waiting for drivers to send offers…</p>';
+    else h+=`<div class="card"><b>${esc(ride.rider?.name)}</b><div class="mute">${esc(ride.rider?.vehicle)} ${esc(ride.rider?.plate)} · ${esc(ride.rider?.phone)}</div></div>`;
+    $('#info').innerHTML=h+'<button class="btn danger full" onclick="cancelRide()">Cancel ride</button>';
+    chat.style.display='block';if(ride.rider)openChat(chat,sock,ride._id);else lockChat(chat,'Chat opens once you accept a driver\'s offer.');
+  }
+  $('#history').innerHTML=rs.filter(r=>!['requested','accepted','started'].includes(r.status)).map(r=>`<div class="card"><div class="row sp"><b>${money(r.finalPrice||r.offerPrice)}</b><span class="tag ${r.status}">${r.status}</span></div><div class="mute">${esc(r.pickup.address)} → ${esc(r.dropoff.address)}</div></div>`).join('')||'<p class="mute">No past rides yet.</p>';
+}
+sock.on('loc',m=>{if(ride&&m.rideId===ride._id){rm?rm.setLatLng([m.lat,m.lng]):rm=L.marker([m.lat,m.lng],{icon:icons.rider}).addTo(map);}});
+sock.on('ride:update',load);sock.on('connect',load);ui();locate();
+</script></body></html>

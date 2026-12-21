@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="style.css"><title>inDrive Web – Rider</title></head><body>
+<div class="app"><div class="side">
+  <div class="card" id="active" style="display:none"><div id="info"></div></div>
+  <div class="card" id="chat" style="display:none"></div>
+  <div id="openWrap"><h2>Ride requests</h2><div id="open"></div></div>
+  <div class="card"><div class="row sp"><b>Completed rides</b><span id="done">0</span></div><div class="row sp"><b>Earnings</b><span id="earn" class="price">Rs 0</span></div></div>
+</div><div id="map"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
+<script>
+guard('rider');
+const map=initMap('map'),sock=connect(),layer=L.layerGroup().addTo(map),chat=$('#chat');
+let me=null,meM=null,active=null,open=[],fitted=null;
+const km=(a,b)=>{const r=x=>x*Math.PI/180,d=r(b.lat-a.lat),e=r(b.lng-a.lng);return 12742*Math.asin(Math.sqrt(Math.sin(d/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(e/2)**2));};
+navigator.geolocation?.watchPosition(p=>{me={lat:p.coords.latitude,lng:p.coords.longitude};meM?meM.setLatLng([me.lat,me.lng]):(meM=L.marker([me.lat,me.lng],{icon:icons.me}).addTo(map),map.setView([me.lat,me.lng],14));sendLoc();},()=>toast('Turn on location so customers can see you.'),{enableHighAccuracy:true});
+function sendLoc(){if(me&&active)sock.emit('loc:update',{rideId:active._id,...me});}
+setInterval(sendLoc,4000);
+function focusRide(id){const r=open.find(x=>x._id===id);if(!r)return;layer.clearLayers();L.marker([r.pickup.lat,r.pickup.lng],{icon:icons.pick}).addTo(layer);L.marker([r.dropoff.lat,r.dropoff.lng],{icon:icons.drop}).addTo(layer);map.fitBounds([[r.pickup.lat,r.pickup.lng],[r.dropoff.lat,r.dropoff.lng]],{padding:[60,60]});}
+async function offer(id){const v=document.querySelector('input[data-id="'+id+'"]').value;await api('/rides/'+id+'/offer','POST',{price:+v});toast('Offer sent');load();}
+async function acceptPrice(id,p){await api('/rides/'+id+'/offer','POST',{price:p});toast('Sent. Waiting for the customer to confirm.');load();}
+const setStatus=async s=>{await api('/rides/'+active._id+'/status','POST',{status:s});load();};
+const cancelRide=async()=>{if(confirm('Cancel this ride?')){await api('/rides/'+active._id+'/cancel','POST',{reason:'Cancelled by rider'});load();}};
+async function load(){
+  const typed={};document.querySelectorAll('#open input').forEach(i=>typed[i.dataset.id]=i.value);
+  const [mine,o]=await Promise.all([api('/rides/mine'),api('/rides/open')]);open=o;
+  const prev=active;active=mine.find(r=>['accepted','started'].includes(r.status))||null;
+  if(prev&&!active){const f=mine.find(r=>r._id===prev._id);toast('Ride '+(f?.status||'ended'));layer.clearLayers();closeChat(chat);}
+  const done=mine.filter(r=>r.status==='completed');$('#done').textContent=done.length;$('#earn').textContent=money(done.reduce((s,r)=>s+r.finalPrice,0));
+  $('#active').style.display=active?'block':'none';$('#openWrap').style.display=active?'none':'block';
+  if(active){
+    const a=active,next=a.status==='accepted'?['started','Start trip']:['completed','Complete trip'];
+    layer.clearLayers();L.marker([a.pickup.lat,a.pickup.lng],{icon:icons.pick}).addTo(layer);L.marker([a.dropoff.lat,a.dropoff.lng],{icon:icons.drop}).addTo(layer);
+    if(fitted!==a._id){fitted=a._id;map.fitBounds([[a.pickup.lat,a.pickup.lng],[a.dropoff.lat,a.dropoff.lng]],{padding:[60,60]});}
+    $('#info').innerHTML=`<div class="row sp"><h2>Current ride</h2><span class="tag ${a.status}">${a.status}</span></div>
+      <b>${esc(a.customer?.name)}</b> <span class="mute">${esc(a.customer?.phone)}</span>
+      <div class="mute">A: ${esc(a.pickup.address)}<br>B: ${esc(a.dropoff.address)}</div><div class="price">${money(a.finalPrice)}</div>
+      <button class="btn full" onclick="setStatus('${next[0]}')">${next[1]}</button><button class="btn danger full" onclick="cancelRide()">Cancel ride</button>`;
+    chat.style.display='block';openChat(chat,sock,a._id);sendLoc();
+  }else chat.style.display='none';
+  $('#open').innerHTML=open.map(r=>{const mineO=r.offers.find(x=>x.rider===S.user.id),d=me?km(me,r.pickup).toFixed(1)+' km away · ':'';
+    return `<div class="card"><div class="row sp"><b>${esc(r.customer?.name)}</b><span class="price">${money(r.offerPrice)}</span></div>
+    <div class="mute">${d}A: ${esc(r.pickup.address)}<br>B: ${esc(r.dropoff.address)}</div>
+    <button class="btn full" style="margin:8px 0 0" onclick="acceptPrice('${r._id}',${r.offerPrice})">Accept ${money(r.offerPrice)}</button><div class="mute" style="margin-top:8px">Or send your own price:</div><div class="row" style="margin-top:4px"><input type="number" min="1" data-id="${r._id}" value="${typed[r._id]??(mineO?.price||r.offerPrice)}"><button class="btn sm" onclick="offer('${r._id}')">${mineO?'Update offer':'Send offer'}</button><button class="btn alt sm" onclick="focusRide('${r._id}')">Map</button></div>
+    ${mineO?'<div class="mute">Your offer: '+money(mineO.price)+' · waiting for customer</div>':''}</div>`}).join('')||'<p class="mute">No open requests right now. New ones appear here instantly.</p>';
+}
+sock.on('ride:update',load);sock.on('connect',load);
+</script></body></html>

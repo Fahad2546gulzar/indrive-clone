@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>inDrive Web - Log in</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="auth">
+  <div class="brand" style="font-size:30px;margin-bottom:6px">in<b>Drive</b> web</div>
+  <p class="mute">Name your price. Pick your driver.</p>
+  <div class="card">
+    <div class="tabs">
+      <button type="button" id="t-login" class="on" onclick="setMode('login')">Log in</button>
+      <button type="button" id="t-customer" onclick="setMode('customer')">Sign up as customer</button>
+      <button type="button" id="t-rider" onclick="setMode('rider')">Sign up as rider</button>
+    </div>
+    <div id="signup" style="display:none">
+      <label>Full name</label><input id="fullname">
+      <label>Phone</label><input id="phone" type="tel">
+      <div id="rfields" style="display:none">
+        <label>Vehicle (e.g. White Suzuki Cultus)</label><input id="vehicle">
+        <label>Number plate</label><input id="plate">
+      </div>
+    </div>
+    <label>Username</label><input id="username" autocomplete="username">
+    <label>Password</label><input id="password" type="password" autocomplete="current-password">
+    <div class="err" id="err"></div>
+    <button type="button" class="btn full" id="go" onclick="submitForm()">Log in</button>
+  </div>
+</div>
+<script>
+var mode = 'login';
+var HOME = { customer: '/customer.html', rider: '/rider.html', admin: '/admin.html' };
+function el(id) { return document.getElementById(id); }
+try {
+  var saved = JSON.parse(localStorage.getItem('user') || 'null');
+  if (localStorage.getItem('token') && saved && HOME[saved.role]) location.href = HOME[saved.role];
+} catch (e) { localStorage.clear(); }
+function setMode(m) {
+  mode = m;
+  ['login', 'customer', 'rider'].forEach(function (x) { el('t-' + x).className = x === m ? 'on' : ''; });
+  el('signup').style.display = m === 'login' ? 'none' : 'block';
+  el('rfields').style.display = m === 'rider' ? 'block' : 'none';
+  el('go').textContent = m === 'login' ? 'Log in' : 'Create account';
+  el('err').textContent = '';
+}
+async function submitForm() {
+  var body = { username: el('username').value, password: el('password').value };
+  if (mode !== 'login') {
+    body.role = mode; body.name = el('fullname').value; body.phone = el('phone').value;
+    body.vehicle = el('vehicle').value; body.plate = el('plate').value;
+  }
+  try {
+    var r = await fetch('/api/' + (mode === 'login' ? 'login' : 'register'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var d = await r.json();
+    if (!r.ok) { el('err').textContent = d.error; return; }
+    localStorage.setItem('token', d.token);
+    localStorage.setItem('user', JSON.stringify(d.user));
+    location.href = HOME[d.user.role];
+  } catch (e) { el('err').textContent = 'Cannot reach the server. Is npm start running?'; }
+}
+el('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitForm(); });
+</script>
+</body>
+</html>

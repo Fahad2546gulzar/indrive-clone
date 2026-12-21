@@ -1,0 +1,1 @@
+{"name":"indrive-web","version":"1.0.0","main":"server.js","scripts":{"start":"node server.js"},"dependencies":{"bcryptjs":"^2.4.3","dotenv":"^16.6.1","express":"^4.19.2","jsonwebtoken":"^9.0.2","mongoose":"^8.24.12","socket.io":"^4.7.5"}}
