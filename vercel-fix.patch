@@ -1,0 +1,97 @@
+diff --git a/public/admin.html b/public/admin.html
+index 0bed9cc..af2e413 100644
+--- a/public/admin.html
++++ b/public/admin.html
+@@ -6,7 +6,7 @@
+   <div class="tabs" id="tabs"></div><div id="view"></div><div class="card" id="detail" style="display:none;margin-top:16px"></div>
+ </div>
+ <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+-<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
++<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="common.js"></script>
+ <script>
+ guard('admin');
+ const sock=connect(),T=['Dashboard','Customers','Riders','Rides','Settings'];let tab='Dashboard',rideFilter='';
+diff --git a/public/common.js b/public/common.js
+index f13a936..dc328c0 100644
+--- a/public/common.js
++++ b/public/common.js
+@@ -15,7 +15,7 @@ async function api(url, method = 'GET', body) {
+   if (!r.ok) { toast(d.error || 'Something went wrong'); throw new Error(d.error); }
+   return d;
+ }
+-const connect = () => io({ auth: { token: S.token } });
++const connect = () => io({ auth: { token: S.token }, transports: ['websocket'] });
+ function initMap(id) {
+   const m = L.map(id).setView([31.5204, 74.3587], 12);
+   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(m);
+diff --git a/public/customer.html b/public/customer.html
+index 1e0e9ee..e194e09 100644
+--- a/public/customer.html
++++ b/public/customer.html
+@@ -16,7 +16,7 @@
+   <h3>Past rides</h3><div id="history"></div>
+ </div><div id="map"></div></div>
+ <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+-<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
++<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="common.js"></script>
+ <script>
+ guard('customer');
+ const map=initMap('map'),sock=connect(),layer=L.layerGroup().addTo(map);
+diff --git a/public/rider.html b/public/rider.html
+index 0e4ef3c..d02183a 100644
+--- a/public/rider.html
++++ b/public/rider.html
+@@ -9,7 +9,7 @@
+   <div class="card"><div class="row sp"><b>Completed rides</b><span id="done">0</span></div><div class="row sp"><b>Earnings</b><span id="earn" class="price">Rs 0</span></div></div>
+ </div><div id="map"></div></div>
+ <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+-<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
++<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="common.js"></script>
+ <script>
+ guard('rider');
+ const map=initMap('map'),sock=connect(),layer=L.layerGroup().addTo(map),chat=$('#chat');
+diff --git a/server.js b/server.js
+index 5fb94b2..a51f13b 100644
+--- a/server.js
++++ b/server.js
+@@ -8,6 +8,21 @@ const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+ app.use(express.json());
+ app.use(express.static(path.join(__dirname, 'public')));
+ 
++let dbReady;
++function connectDB() {
++  dbReady ||= (async () => {
++    if (!process.env.MONGO_URI) throw new Error('MONGO_URI is not set');
++    await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 8000 });
++    if (!(await User.findOne({ username: 'admin' })))
++      await User.create({ username: 'admin', password: await bcrypt.hash('admin', 10), name: 'Administrator', role: 'admin' });
++  })().catch(e => { dbReady = null; throw e; });
++  return dbReady;
++}
++app.use('/api', async (req, res, next) => {
++  try { await connectDB(); next(); }
++  catch (e) { console.error('MongoDB connection failed:', e.message); res.status(500).json({ error: 'Database connection failed' }); }
++});
++
+ /* ---------- Models ---------- */
+ const OID = mongoose.Schema.Types.ObjectId;
+ const User = mongoose.model('User', new mongoose.Schema({
+@@ -161,6 +176,7 @@ app.get('/api/admin/export/:type', admin, wrap(async (req, res) => {
+ /* ---------- Socket.io (chat + live location) ---------- */
+ io.use(async (s, next) => {
+   try {
++    await connectDB();
+     const { id } = jwt.verify(s.handshake.auth.token, SECRET);
+     const u = await User.findById(id); if (!u || u.blocked) throw 0;
+     s.user = u; next();
+@@ -191,8 +207,5 @@ io.on('connection', s => {
+ });
+ 
+ /* ---------- Boot ---------- */
+-mongoose.connect(process.env.MONGO_URI).then(async () => {
+-  if (!(await User.findOne({ username: 'admin' })))
+-    await User.create({ username: 'admin', password: await bcrypt.hash('admin', 10), name: 'Administrator', role: 'admin' });
+-  server.listen(process.env.PORT || 3000, () => console.log('Running on http://localhost:' + (process.env.PORT || 3000)));
+-}).catch(e => { console.error('MongoDB connection failed:', e.message); process.exit(1); });
++if (!process.env.VERCEL) server.listen(process.env.PORT || 3000, () => console.log('Running on port ' + (process.env.PORT || 3000)));
++module.exports = server;
