@@ -8,6 +8,21 @@ const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
+let dbReady;
+function connectDB() {
+  dbReady ||= (async () => {
+    if (!process.env.MONGO_URI) throw new Error('MONGO_URI is not set');
+    await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 8000 });
+    if (!(await User.findOne({ username: 'admin' })))
+      await User.create({ username: 'admin', password: await bcrypt.hash('admin', 10), name: 'Administrator', role: 'admin' });
+  })().catch(e => { dbReady = null; throw e; });
+  return dbReady;
+}
+app.use('/api', async (req, res, next) => {
+  try { await connectDB(); next(); }
+  catch (e) { console.error('MongoDB connection failed:', e.message); res.status(500).json({ error: 'Database connection failed' }); }
+});
+
 /* ---------- Models ---------- */
 const OID = mongoose.Schema.Types.ObjectId;
 const User = mongoose.model('User', new mongoose.Schema({
@@ -161,6 +176,7 @@ app.get('/api/admin/export/:type', admin, wrap(async (req, res) => {
 /* ---------- Socket.io (chat + live location) ---------- */
 io.use(async (s, next) => {
   try {
+    await connectDB();
     const { id } = jwt.verify(s.handshake.auth.token, SECRET);
     const u = await User.findById(id); if (!u || u.blocked) throw 0;
     s.user = u; next();
@@ -191,8 +207,5 @@ io.on('connection', s => {
 });
 
 /* ---------- Boot ---------- */
-mongoose.connect(process.env.MONGO_URI).then(async () => {
-  if (!(await User.findOne({ username: 'admin' })))
-    await User.create({ username: 'admin', password: await bcrypt.hash('admin', 10), name: 'Administrator', role: 'admin' });
-  server.listen(process.env.PORT || 3000, () => console.log('Running on http://localhost:' + (process.env.PORT || 3000)));
-}).catch(e => { console.error('MongoDB connection failed:', e.message); process.exit(1); });
+if (!process.env.VERCEL) server.listen(process.env.PORT || 3000, () => console.log('Running on port ' + (process.env.PORT || 3000)));
+module.exports = server;

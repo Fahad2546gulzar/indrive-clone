@@ -6,7 +6,7 @@
   <div class="tabs" id="tabs"></div><div id="view"></div><div class="card" id="detail" style="display:none;margin-top:16px"></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
-<script src="/socket.io/socket.io.js"></script><script src="common.js"></script>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script><script src="common.js"></script>
 <script>
 guard('admin');
 const sock=connect(),T=['Dashboard','Customers','Riders','Rides','Settings'];let tab='Dashboard',rideFilter='';

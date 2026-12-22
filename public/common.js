@@ -15,7 +15,7 @@ async function api(url, method = 'GET', body) {
   if (!r.ok) { toast(d.error || 'Something went wrong'); throw new Error(d.error); }
   return d;
 }
-const connect = () => io({ auth: { token: S.token } });
+const connect = () => io({ auth: { token: S.token }, transports: ['websocket'] });
 function initMap(id) {
   const m = L.map(id).setView([31.5204, 74.3587], 12);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(m);
